@@ -10,7 +10,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*},
 };
 const WIDTH: i32 = 540;
-const HEIGHT: i32 = 546;
+const HEIGHT: i32 = 600;
 const BG: u32 = 0xf6f6f9;
 const INK: u32 = 0x191a20;
 const SUB: u32 = 0x636671;
@@ -18,6 +18,7 @@ const BLUE: u32 = 0x0066d8;
 const LINE: u32 = 0xe2e3e9;
 const WHITE: u32 = 0xffffff;
 thread_local! {
+ static DRAG:Cell<Option<u32>>=const{Cell::new(None)};
  static DOWN:Cell<i32>=const{Cell::new(0)};
  static FOCUS:Cell<i32>=const{Cell::new(0)};
 }
@@ -159,7 +160,9 @@ impl Canvas {
     fn render(&mut self) {
         self.p.fill(self.color(BG, 255));
         let Some(m) = memory() else { return };
-        let (paused, history) = APP.with_borrow(|a| (a.policy.paused, a.history.clone()));
+        let (paused, history, saved) =
+            APP.with_borrow(|a| (a.policy.paused, a.history.clone(), a.policy.threshold));
+        let threshold = DRAG.get().unwrap_or(saved);
         let total = m.ullTotalPhys as f64 / 1073741824.;
         let avail = m.ullAvailPhys as f64 / 1073741824.;
         let pct = (100. * (1. - avail / total)) as f32;
@@ -183,7 +186,7 @@ impl Canvas {
         self.rect(236., 129., 251., 1., 0., LINE);
         self.rect(236., 178., 251., 1., 0., LINE);
         self.label(236, 202, 14, 400, SUB, 0, "Cleanup threshold");
-        self.label(487, 202, 14, 600, SUB, 2, "90%");
+        self.label(487, 202, 14, 600, SUB, 2, format!("{threshold}%"));
         self.rect(44., 243., 452., 1., 0., LINE);
         self.label(45, 267, 14, 600, INK, 0, "Usage history");
         self.label(494, 267, 13, 400, SUB, 2, "Last 5 minutes");
@@ -235,7 +238,7 @@ impl Canvas {
             22.,
             394.,
             496.,
-            81.,
+            135.,
             18.,
             if pressed == 1 { 0xe8f2ff } else { WHITE },
         );
@@ -248,9 +251,9 @@ impl Canvas {
             SUB,
             0,
             if paused {
-                "Paused. Memory monitoring continues."
+                "Paused. Memory monitoring continues.".to_owned()
             } else {
-                "Trims minimized apps after 30 seconds above 90%."
+                format!("Trims minimized apps after 30 seconds at {threshold}% or higher.")
             },
         );
         self.rect(
@@ -269,17 +272,36 @@ impl Canvas {
             11.5,
             0xfffffe,
         );
+        self.rect(44., 467., 452., 1., 0., LINE);
+        self.label(44, 498, 14, 500, INK, 0, "Threshold");
+        let offset = slider_offset(threshold);
+        self.rect(149., 496., 294., 5., 2.5, 0xd8d9df);
+        if offset > 0. {
+            self.rect(149., 496., offset, 5., 2.5, BLUE);
+        }
+        let r = if pressed == 6 { 12. } else { 10. };
+        self.rect(149. + offset - r, 498.5 - r, 2. * r, 2. * r, r, BLUE);
+        self.rect(
+            152. + offset - r,
+            501.5 - r,
+            2. * r - 6.,
+            2. * r - 6.,
+            r - 3.,
+            0xfffffe,
+        );
+        self.label(496, 498, 16, 600, BLUE, 2, format!("{threshold}%"));
         for (id, x, name) in [(2, 90, "Activity log"), (3, 450, "Task Manager")] {
             if pressed == id {
-                self.rect(x as f32 - 68., 490., 136., 38., 12., 0xe8f2ff)
+                self.rect(x as f32 - 68., 544., 136., 38., 12., 0xe8f2ff)
             }
-            self.label(x, 509, 15, 550, BLUE, 1, name)
+            self.label(x, 563, 15, 550, BLUE, 1, name)
         }
         if focus > 0 {
             let (x, y, w, h) = match focus {
+                6 => (130., 479., 332., 39.),
                 1 => (442., 416., 59., 38.),
-                2 => (22., 490., 136., 38.),
-                _ => (382., 490., 136., 38.),
+                2 => (22., 544., 136., 38.),
+                _ => (382., 544., 136., 38.),
             };
             for yy in [y, y + h] {
                 self.rect(x, yy, w, 1., 0., BLUE)
@@ -431,6 +453,23 @@ fn paint(hwnd: HWND, dc: HDC) {
         DeleteDC(canvas);
     }
 }
+fn slider_offset(value: u32) -> f32 {
+    (value - 1) as f32 * 3.
+}
+fn slider_value(x: f32) -> u32 {
+    (((x - 149.) / 3.).round() + 1.).clamp(1., 99.) as u32
+}
+fn drag_value(hwnd: HWND, l: LPARAM) -> u32 {
+    slider_value(l as i16 as f32 / dimensions(hwnd).2)
+}
+#[test]
+fn slider_precision() {
+    for v in 1..=99 {
+        assert_eq!(slider_value(149. + slider_offset(v)), v);
+    }
+    assert_eq!(slider_value(-50.), 1);
+    assert_eq!(slider_value(600.), 99);
+}
 fn hit(hwnd: HWND, l: LPARAM) -> i32 {
     let s = dimensions(hwnd).2;
     let (x, y) = (
@@ -438,9 +477,10 @@ fn hit(hwnd: HWND, l: LPARAM) -> i32 {
         ((l >> 16) as i16 as f32 / s) as i32,
     );
     match (x, y) {
-        (22..=518, 394..=475) => 1,
-        (22..=158, 490..=528) => 2,
-        (382..=518, 490..=528) => 3,
+        (130..=462, 475..=523) => 6,
+        (22..=518, 394..=467) => 1,
+        (22..=158, 544..=582) => 2,
+        (382..=518, 544..=582) => 3,
         _ => 0,
     }
 }
@@ -466,18 +506,30 @@ pub fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                 ShowWindow(hwnd, SW_HIDE);
             }
             WM_LBUTTONDOWN => {
-                DOWN.set(hit(hwnd, l));
-                FOCUS.set(0);
+                let id = hit(hwnd, l);
+                DOWN.set(id);
+                if id == 6 {
+                    DRAG.set(Some(drag_value(hwnd, l)));
+                }
+                FOCUS.set(if id == 6 { 6 } else { 0 });
                 SetCapture(hwnd);
+            }
+            WM_MOUSEMOVE if DOWN.get() == 6 => {
+                DRAG.set(Some(drag_value(hwnd, l)));
             }
             WM_LBUTTONUP => {
                 let id = DOWN.replace(0);
                 ReleaseCapture();
-                if id != 0 && hit(hwnd, l) == id {
+                if id == 6 {
+                    set_threshold(hwnd, drag_value(hwnd, l));
+                } else if id != 0 && hit(hwnd, l) == id {
                     action(hwnd, id)
                 }
             }
-            WM_CAPTURECHANGED => DOWN.set(0),
+            WM_CAPTURECHANGED => {
+                DOWN.set(0);
+                DRAG.set(None);
+            }
             WM_SETCURSOR if l as u16 == HTCLIENT as u16 => {
                 let mut pt = std::mem::zeroed();
                 GetCursorPos(&mut pt);
@@ -493,12 +545,25 @@ pub fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                     ShowWindow(hwnd, SW_HIDE);
                 }
                 VK_TAB => {
-                    let n = FOCUS.get();
-                    FOCUS.set(if GetKeyState(VK_SHIFT as i32) < 0 {
-                        if n <= 1 { 3 } else { n - 1 }
-                    } else {
-                        n % 3 + 1
-                    })
+                    let order = [1, 6, 2, 3];
+                    let back = GetKeyState(VK_SHIFT as i32) < 0;
+                    let n = order
+                        .iter()
+                        .position(|&id| id == FOCUS.get())
+                        .unwrap_or(if back { 0 } else { 3 });
+                    FOCUS.set(order[(n + if back { 3 } else { 1 }) % 4]);
+                }
+                VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END if FOCUS.get() == 6 => {
+                    let v = APP.with_borrow(|a| a.policy.threshold);
+                    set_threshold(
+                        hwnd,
+                        match w as u16 {
+                            VK_LEFT | VK_DOWN => v - 1,
+                            VK_HOME => 1,
+                            VK_END => 99,
+                            _ => v + 1,
+                        },
+                    );
                 }
                 VK_SPACE | VK_RETURN if FOCUS.get() > 0 && l & (1 << 30) == 0 => {
                     action(hwnd, FOCUS.get())

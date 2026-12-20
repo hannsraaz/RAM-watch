@@ -28,15 +28,83 @@ fn memory() -> Option<MEMORYSTATUSEX> {
     };
     (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m)
 }
-#[derive(Default)]
+const DEFAULT_THRESHOLD: u32 = 90;
+
+fn threshold_path() -> std::io::Result<std::path::PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| std::io::Error::other("missing LOCALAPPDATA"))?;
+    Ok(std::path::PathBuf::from(root)
+        .join("RamWatch")
+        .join("threshold.txt"))
+}
+fn load_threshold(path: &std::path::Path) -> u32 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|v| (1..=99).contains(v))
+        .unwrap_or(DEFAULT_THRESHOLD)
+}
+fn save_threshold(path: &std::path::Path, value: u32) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, value.to_string())?;
+    std::fs::rename(temp, path)
+}
+fn set_threshold(hwnd: HWND, value: u32) {
+    let value = value.clamp(1, 99);
+    if APP.with_borrow(|a| a.policy.threshold) == value {
+        return;
+    }
+    if threshold_path()
+        .and_then(|path| save_threshold(&path, value))
+        .is_err()
+    {
+        unsafe {
+            MessageBoxW(
+                hwnd,
+                wide("Could not save your threshold. The previous setting is still active.")
+                    .as_ptr(),
+                wide("RAMWatch").as_ptr(),
+                MB_ICONWARNING,
+            );
+        }
+        return;
+    }
+    APP.with_borrow_mut(|a| {
+        a.policy.change_threshold(value);
+        a.previous = u32::MAX;
+    });
+    refresh(hwnd, false);
+}
 struct Policy {
+    threshold: u32,
     low: Option<Instant>,
     last: Option<Instant>,
     paused: bool,
 }
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            threshold: DEFAULT_THRESHOLD,
+            low: None,
+            last: None,
+            paused: false,
+        }
+    }
+}
 impl Policy {
+    fn change_threshold(&mut self, value: u32) {
+        self.threshold = value;
+        self.low = None;
+    }
+    fn reached(&self, available: u64, total: u64) -> bool {
+        total > 0
+            && u128::from(available) * 100 <= u128::from(total) * u128::from(100 - self.threshold)
+    }
     fn due(&mut self, now: Instant, available: u64, total: u64) -> bool {
-        if self.paused || available >= total / 10 {
+        if self.paused || !self.reached(available, total) {
             self.low = None;
             return false;
         }
@@ -202,7 +270,7 @@ impl Monitor {
                 .max_by_key(|c| c.0);
             if let Some((before, id, name, p)) = best {
                 if minimized().contains_key(&id)
-                    && memory().is_some_and(|x| x.ullAvailPhys < x.ullTotalPhys / 10)
+                    && memory().is_some_and(|x| self.policy.reached(x.ullAvailPhys, x.ullTotalPhys))
                 {
                     self.policy.last = Some(now);
                     self.last_action = if unsafe { K32EmptyWorkingSet(p.0) } != 0 {
@@ -231,13 +299,17 @@ impl Monitor {
                 "RAMWatch  |  {}% used  |  {:.1} GiB available  |  {}",
                 m.dwMemoryLoad,
                 m.ullAvailPhys as f64 / 1073741824.,
-                if self.policy.paused { "Paused" } else { "Auto" }
+                if self.policy.paused {
+                    "Paused".to_owned()
+                } else {
+                    format!("Auto at {}%", self.policy.threshold)
+                }
             );
             for (out, c) in data.szTip.iter_mut().zip(wide(&tip)) {
                 *out = c
             }
             unsafe {
-                data.hIcon = badge(m.dwMemoryLoad, self.policy.paused);
+                data.hIcon = badge(m.dwMemoryLoad, self.policy.paused, self.policy.threshold);
                 self.added =
                     Shell_NotifyIconW(if self.added { NIM_MODIFY } else { NIM_ADD }, &data) != 0;
                 DestroyIcon(data.hIcon);
@@ -258,12 +330,12 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 // Draw a small two-digit meter without loading image files or fonts.
-fn badge(load: u32, paused: bool) -> HICON {
+fn badge(load: u32, paused: bool, threshold: u32) -> HICON {
     let bg = if paused {
         0xff475569u32
-    } else if load >= 90 {
+    } else if load >= threshold {
         0xffb42336
-    } else if load >= 80 {
+    } else if load >= threshold.saturating_sub(10) {
         0xff974500
     } else {
         0xff006b65
@@ -314,7 +386,14 @@ fn refresh(hwnd: HWND, reset: bool) {
 }
 fn popup(hwnd: HWND) {
     let Some(m) = memory() else { return };
-    let (paused, last) = APP.with_borrow(|a| (a.policy.paused, a.last_action.clone()));
+    let (paused, last, threshold, reached) = APP.with_borrow(|a| {
+        (
+            a.policy.paused,
+            a.last_action.clone(),
+            a.policy.threshold,
+            a.policy.reached(m.ullAvailPhys, m.ullTotalPhys),
+        )
+    });
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
@@ -341,12 +420,13 @@ fn popup(hwnd: HWND) {
             0,
             if paused {
                 "Automatic cleanup paused"
-            } else if m.ullAvailPhys < m.ullTotalPhys / 10 {
+            } else if reached {
                 "Low memory • checking minimized apps"
             } else {
                 "Monitoring • no cleanup needed"
             },
         );
+        add(0, &format!("Cleanup threshold: {threshold}%"));
         if !last.is_empty() {
             add(0, &last)
         }
@@ -500,6 +580,9 @@ fn main() {
             log_event("Startup failed");
             return;
         }
+        if let Ok(path) = threshold_path() {
+            APP.with_borrow_mut(|a| a.policy.threshold = load_threshold(&path));
+        }
         ui::resize(hwnd);
         ui::theme(hwnd);
         refresh(hwnd, true);
@@ -523,7 +606,7 @@ mod tests {
         assert!(!p.due(t, 9, 100));
         assert!(!p.due(t + Duration::from_secs(29), 9, 100));
         assert!(p.due(t + Duration::from_secs(30), 9, 100));
-        assert!(!p.due(t + Duration::from_secs(31), 10, 100));
+        assert!(!p.due(t + Duration::from_secs(31), 11, 100));
         assert!(!p.due(t + Duration::from_secs(32), 1, 100));
     }
     #[test]
@@ -533,6 +616,7 @@ mod tests {
             low: Some(t),
             last: Some(t),
             paused: false,
+            ..Policy::default()
         };
         assert!(!p.due(t + Duration::from_secs(299), 1, 100));
         assert!(p.due(t + REST, 1, 100));
@@ -540,12 +624,40 @@ mod tests {
         assert!(!p.due(t + REST, 1, 100));
     }
     #[test]
+    fn custom_threshold_restarts_wait_and_preserves_cooldown() {
+        let t = Instant::now();
+        let mut p = Policy::default();
+        assert!(!p.due(t, 10, 100));
+        p.change_threshold(75);
+        assert!(!p.due(t + REST, 25, 100));
+        assert!(p.due(t + REST + Duration::from_secs(30), 25, 100));
+        assert!(!p.reached(251, 1000));
+        p.last = Some(t + REST);
+        p.change_threshold(60);
+        assert!(!p.due(t + REST + Duration::from_secs(31), 30, 100));
+        assert!(!p.due(t + REST + Duration::from_secs(62), 30, 100));
+    }
+    #[test]
+    fn settings_roundtrip() {
+        let path = std::env::temp_dir().join(format!("ramwatch-test-{}.txt", std::process::id()));
+        for value in [1, 74, 99] {
+            save_threshold(&path, value).unwrap();
+            assert_eq!(load_threshold(&path), value);
+        }
+        for invalid in ["", "0", "100", "-2", "abc"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert_eq!(load_threshold(&path), 90);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load_threshold(&path), 90);
+    }
+    #[test]
     fn system_sanity() {
         assert!(memory().unwrap().ullTotalPhys > 0);
         assert!(!eligible("explorer.exe"));
         assert!(eligible("chrome.exe"));
         for i in 0..=100 {
-            let h = badge(i, false);
+            let h = badge(i, false, DEFAULT_THRESHOLD);
             assert!(!h.is_null());
             unsafe {
                 DestroyIcon(h);

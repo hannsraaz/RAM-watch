@@ -26,6 +26,12 @@ Click the **percentage near the clock** to open the dashboard. If you don't see 
 - **Hide the dashboard** by closing the window or pressing Escape. Use Tab to move between controls and Space or Enter to activate one.
 - **Exit RAMWatch** by right-clicking the tray percentage and choosing **Exit RAMWatch**. This menu also opens the activity log and Task Manager.
 
+## Set the cleanup threshold
+
+Drag the **Threshold** slider under **Automatic cleanup** to choose 1% through 99% RAM usage. Use Tab to focus the slider and the arrow keys to change it by one percentage point. Home and End select the minimum and maximum. RAMWatch saves the value when you release the slider or use the keyboard. The default is 90%.
+
+Changing the threshold starts a fresh 30-second wait. The five-minute cooldown still applies. A low threshold can cause frequent cleanup attempts and slow down apps when you return to them. The threshold triggers a cleanup attempt and does not cap RAM use.
+
 ## How cleanup works
 
 RAMWatch checks physical memory every five seconds. When less than 10% stays available for 30 seconds, it looks for a [supported process](src/main.rs) using at least 64 MiB of resident memory with all its visible windows minimized for at least two minutes. It skips processes without visible windows, including most browser helpers.
@@ -36,7 +42,7 @@ The local log at `%LOCALAPPDATA%\RamWatch\events.log` records startup, 15-minute
 
 ## Startup and removal
 
-Use **Settings → Apps → Startup** to disable automatic startup. To uninstall, go to **Settings → Apps → Installed apps**, find **RAMWatch** and select **Uninstall**. The uninstaller leaves the local log in `%LOCALAPPDATA%\RamWatch`.
+Use **Settings → Apps → Startup** to disable automatic startup. To uninstall, go to **Settings → Apps → Installed apps**, find **RAMWatch** and select **Uninstall**. The uninstaller leaves the local log and your saved threshold in `%LOCALAPPDATA%\RamWatch`.
 
 ## Build on Windows x64
 
@@ -55,11 +61,11 @@ The installer is written to the parent folder. The working set test trims only i
 
 ## Publish a release
 
-Push a new stable version tag on the commit you want to ship. For example, for version 1.0.1 run
+Push a new stable version tag on the commit you want to ship. For example, for version 1.1.0 run
 
 ~~~powershell
-git tag -a v1.0.1 -m "RAMWatch 1.0.1"
-git push origin v1.0.1
+git tag -a v1.1.0 -m "RAMWatch 1.1.0"
+git push origin v1.1.0
 ~~~
 
 The [Windows installer workflow](https://github.com/hannsraaz/RAM-watch/actions/workflows/release.yml) tests the tagged code, builds the x64 app and verifies both Windows file versions. It publishes the installer and its SHA-256 checksum to GitHub Releases. The download button follows the latest release.

@@ -1,6 +1,6 @@
 Unicode true
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define VERSION "1.1.0"
 !endif
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
