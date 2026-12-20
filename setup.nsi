@@ -1,4 +1,7 @@
 Unicode true
+!ifndef VERSION
+  !define VERSION "1.0.0"
+!endif
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
@@ -7,11 +10,11 @@ OutFile "..\RAMWatch-Setup.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\RamWatch"
 SetCompressor /SOLID lzma
-BrandingText "RAMWatch 1.0"
-VIProductVersion 1.0.0.0
+BrandingText "RAMWatch ${VERSION}"
+VIProductVersion ${VERSION}.0
 VIAddVersionKey "ProductName" "RAMWatch"
 VIAddVersionKey "FileDescription" "RAMWatch Setup"
-VIAddVersionKey "FileVersion" "1.0.0"
+VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "RAMWatch"
 !define MUI_ICON "ramwatch.ico"
 !define MUI_UNICON "ramwatch.ico"
@@ -51,7 +54,7 @@ Section
  CreateShortcut "$SMPROGRAMS\RAMWatch.lnk" "$INSTDIR\RAMWatch.exe"
  CreateShortcut "$SMSTARTUP\RAMWatch.lnk" "$INSTDIR\RAMWatch.exe" "--background"
  WriteRegStr HKCU "${KEY}" "DisplayName" "RAMWatch"
- WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.0"
+ WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\RAMWatch.exe"
  WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

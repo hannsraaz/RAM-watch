@@ -52,3 +52,18 @@ makensis setup.nsi
 ~~~
 
 The installer is written to the parent folder. The working set test trims only its own test process.
+
+## Publish a release
+
+Push a new stable version tag on the commit you want to ship. For example, for version 1.0.1 run
+
+~~~powershell
+git tag -a v1.0.1 -m "RAMWatch 1.0.1"
+git push origin v1.0.1
+~~~
+
+The [Windows installer workflow](https://github.com/hannsraaz/RAM-watch/actions/workflows/release.yml) tests the tagged code, builds the x64 app and verifies both Windows file versions. It publishes the installer and its SHA-256 checksum to GitHub Releases. The download button follows the latest release.
+
+Use `vMAJOR.MINOR.PATCH` with each number between 0 and 65535 and no leading zeros. The tag supplies the app and installer versions for that build. Branch pushes and prerelease tags do not publish.
+
+For a test build, select **Actions → Windows installer → Run workflow**. This creates a temporary installer artifact with version 0.0.1 and skips publication.

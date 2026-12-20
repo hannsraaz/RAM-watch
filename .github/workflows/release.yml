@@ -1,0 +1,106 @@
+name: Windows installer
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set Windows version and locate the SDK
+        shell: pwsh
+        run: |
+          # Manual builds use a test version and cannot publish.
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { 'v0.0.1' }
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Expected vMAJOR.MINOR.PATCH'
+          }
+          $version = $tag.Substring(1)
+          foreach ($part in $version.Split('.')) { [void][uint16]::Parse($part) }
+          "RAMWATCH_VERSION=$version" >> $env:GITHUB_ENV
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\rc.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$rc) { throw 'Windows SDK resource compiler not found' }
+          $rc.DirectoryName >> $env:GITHUB_PATH
+
+      - name: Test and build for Windows x64
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable-x86_64-pc-windows-msvc test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +stable-x86_64-pc-windows-msvc build --release --locked
+
+      - name: Package and verify installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Copy-Item target\release\ramwatch.exe RAMWatch.exe
+          & $nsis /V2 "/DVERSION=$env:RAMWATCH_VERSION" setup.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist | Out-Null
+          Move-Item ..\RAMWatch-Setup.exe dist\RAMWatch-Setup.exe
+          foreach ($file in 'RAMWatch.exe','dist\RAMWatch-Setup.exe') {
+            $actual = (Get-Item $file).VersionInfo.FileVersion
+            if ($actual -ne $env:RAMWATCH_VERSION) { throw "$file has unexpected version $actual" }
+          }
+          Get-FileHash dist\RAMWatch-Setup.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: dist/RAMWatch-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+
+      - name: Publish tagged installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          test "$sha" = "$GITHUB_SHA" || { echo 'Tag moved during build'; exit 1; }
+          sha256sum RAMWatch-Setup.exe > RAMWatch-Setup.exe.sha256
+          {
+            echo "Download [RAMWatch-Setup.exe](https://github.com/$GH_REPO/releases/download/$tag/RAMWatch-Setup.exe) and run it to install or update RAMWatch on Windows x64."
+            echo
+            echo "The installer is unsigned. Windows may display a publisher warning."
+            echo
+            echo "SHA-256: $(cut -d' ' -f1 RAMWatch-Setup.exe.sha256)"
+          } > notes.md
+          gh release create "$tag" --verify-tag --title "RAMWatch $tag" --notes-file notes.md \
+            RAMWatch-Setup.exe RAMWatch-Setup.exe.sha256
