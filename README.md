@@ -1,24 +1,42 @@
-# RAMWatch 1.0 for Windows x64
+# RAMWatch
 
-Build the installer using the [Windows build instructions](#build-on-windows-x64) below. Run `RAMWatch-Setup.exe` to install for the current user or update a previous copy. Setup adds RAMWatch to Start and starts the tray monitor at sign-in. The installer is unsigned.
+Track RAM usage in the Windows system tray, see the last five minutes of activity, and let RAMWatch trim minimized apps when memory runs low.
 
-Open RAMWatch from Start or left-click its percentage near the clock. Look under Show hidden icons if necessary. The dashboard follows the Windows app theme. The graph fills over five minutes using actual samples. Click the automatic cleanup row to pause or resume. Tab moves between controls. Space or Enter activates the focused control.
+<p align="center">
+  <a href="https://github.com/hannsraaz/RAM-watch/releases/latest/download/RAMWatch-Setup.exe"><img src="download.svg" width="336" alt="Download the latest RAMWatch installer for Windows x64"></a>
+  <br>
+  <a href="https://github.com/hannsraaz/RAM-watch/releases/latest">Release notes and SHA-256 checksum</a>
+</p>
 
-Closing the dashboard or pressing Escape hides it. Right-click the tray percentage for the menu, including Exit. A pause lasts until you resume or restart RAMWatch.
+## Install on Windows x64
 
-![RAMWatch dashboard showing live memory usage and automatic cleanup](dashboard.png)
+1. [Download RAMWatch-Setup.exe](https://github.com/hannsraaz/RAM-watch/releases/latest/download/RAMWatch-Setup.exe). The same installer updates an existing copy.
+2. Run the installer and follow the prompts. It installs RAMWatch for your Windows account and adds it to the Start menu. The installer is unsigned, so Windows may show a publisher warning.
+3. Leave **Open RAMWatch** selected and click **Finish**. At your next sign-in, RAMWatch will start in the background.
+
+## Screenshots
+
+| Dashboard | System tray menu |
+| :---: | :---: |
+| <img src="dashboard.png" width="440" alt="RAMWatch dashboard with RAM usage, available memory, a five-minute graph and the automatic cleanup switch"> | <img src="tray.png" width="255" alt="Tray menu with options to pause cleanup, open the dashboard, view the log, open Task Manager or exit"> |
+
+Click the **percentage near the clock** to open the dashboard. If you don't see it, expand **Show hidden icons**. The graph fills in over five minutes and the dashboard follows the Windows light or dark theme.
+
+- **Pause cleanup** by clicking the Automatic cleanup row. Monitoring continues until you exit. Cleanup resumes when you turn it back on or restart RAMWatch.
+- **Hide the dashboard** by closing the window or pressing Escape. Use Tab to move between controls and Space or Enter to activate one.
+- **Exit RAMWatch** by right-clicking the tray percentage and choosing **Exit RAMWatch**. This menu also opens the activity log and Task Manager.
 
 ## How cleanup works
 
-Every five seconds RAMWatch checks physical memory. If less than 10% stays available for 30 seconds, it looks for a supported process with at least 64 MiB resident and all its visible windows minimized for at least two minutes. It asks Windows to trim the largest qualifying process, then waits at least five minutes before trying another trim. It skips processes without visible windows, including most browser helpers. Supported process names are listed in eligible() in src/main.rs.
+RAMWatch checks physical memory every five seconds. When less than 10% stays available for 30 seconds, it looks for a [supported process](src/main.rs) using at least 64 MiB of resident memory with all its visible windows minimized for at least two minutes. It skips processes without visible windows, including most browser helpers.
 
-A trim can reduce resident memory temporarily. It does not reduce the app's underlying allocations or fix leaks. A minimized app can still be busy and may briefly slow down when pages are needed again. RAMWatch never closes apps. If no process qualifies, it continues monitoring.
+RAMWatch asks Windows to trim the largest qualifying process, then waits at least five minutes before another attempt. It never closes apps. Trimming can temporarily reduce resident memory, but it cannot fix a memory leak. An app may briefly slow down when it needs those pages again.
 
-The local log at %LOCALAPPDATA%\RamWatch\events.log records startup, 15-minute samples and cleanup attempts. It resets at about 128 KiB. Working set changes include shared pages and are not a measure of system-wide memory savings.
+The local log at `%LOCALAPPDATA%\RamWatch\events.log` records startup, 15-minute samples and cleanup attempts. It resets at about 128 KiB. Working set changes include shared pages, so they can differ from system-wide memory savings.
 
 ## Startup and removal
 
-Use Windows Settings > Apps > Startup to disable automatic startup. Remove RAMWatch through Settings > Apps > Installed apps. The uninstaller leaves the local activity log in %LOCALAPPDATA%\RamWatch. You can remove that log after uninstalling.
+Use **Settings → Apps → Startup** to disable automatic startup. To uninstall, go to **Settings → Apps → Installed apps**, find **RAMWatch** and select **Uninstall**. The uninstaller leaves the local log in `%LOCALAPPDATA%\RamWatch`.
 
 ## Build on Windows x64
 
